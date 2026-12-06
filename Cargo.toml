@@ -2,7 +2,7 @@
 name = "pixel-archives-backend"
 version = "0.1.0"
 edition = "2024"
-authors=["iamprecieee <emmypresh@gmail.com>"]
+authors = ["Precious I. <preciousiheanyi.dev@gmail.com>"]
 license-file = "LICENSE"
 
 [dependencies]
