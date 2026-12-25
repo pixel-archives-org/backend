@@ -117,4 +117,22 @@ impl RedisCache {
         redis_connection.del::<_, ()>(key).await?;
         Ok(())
     }
+
+    /// Probes the Redis pool with a live `PING` command for readiness checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no pooled connection is available or `PING` fails.
+    pub async fn ping(&self) -> Result<()> {
+        let mut redis_connection = self
+            .pool
+            .get()
+            .await
+            .map_err(|pool_error| AppError::InternalServerError(pool_error.to_string()))?;
+
+        let _: String = redis::cmd("PING")
+            .query_async(&mut *redis_connection)
+            .await?;
+        Ok(())
+    }
 }

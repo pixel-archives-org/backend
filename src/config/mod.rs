@@ -13,6 +13,40 @@ pub struct Config {
     pub rate_limit: RateLimitConfig,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieSameSite {
+    Lax,
+    Strict,
+    None,
+}
+
+impl CookieSameSite {
+    /// Returns the HTTP `SameSite` attribute token for `Set-Cookie` headers.
+    #[must_use]
+    pub const fn as_header_token(self) -> &'static str {
+        match self {
+            Self::Lax => "Lax",
+            Self::Strict => "Strict",
+            Self::None => "None",
+        }
+    }
+}
+
+impl FromStr for CookieSameSite {
+    type Err = AppError;
+
+    fn from_str(raw_value: &str) -> Result<Self> {
+        match raw_value.trim().to_ascii_lowercase().as_str() {
+            "lax" => Ok(Self::Lax),
+            "strict" => Ok(Self::Strict),
+            "none" => Ok(Self::None),
+            _ => Err(AppError::InvalidParams(
+                "COOKIE_SAME_SITE must be one of: Lax, Strict, None".into(),
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub host: String,
@@ -20,6 +54,7 @@ pub struct ServerConfig {
     pub cors_allowed_origins: Vec<String>,
     pub max_concurrent_requests: usize,
     pub server_public_url: String,
+    pub cookie_same_site: CookieSameSite,
 }
 
 #[derive(Debug, Clone)]
@@ -86,13 +121,25 @@ impl Config {
     pub fn from_env() -> Result<Self> {
         dotenvy::dotenv().ok();
 
+        let server_public_url = env_required("SERVER_PUBLIC_URL")?
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let cookie_same_site = resolve_cookie_same_site(
+            env::var("COOKIE_SAME_SITE").ok().as_deref(),
+            &server_public_url,
+        )?;
+
         Ok(Self {
             server: ServerConfig {
                 host: env_or_default("HOST", "127.0.0.1"),
                 port: env_or_parse("PORT", 8080)?,
-                cors_allowed_origins: env_list("CORS_ALLOWED_ORIGINS", vec!["".into()]),
+                cors_allowed_origins: parse_origin_list(
+                    env::var("CORS_ALLOWED_ORIGINS").ok().as_deref(),
+                ),
                 max_concurrent_requests: env_or_parse("SERVER_MAX_CONCURRENT_REQUESTS", 100)?,
-                server_public_url: env_required("SERVER_PUBLIC_URL")?,
+                server_public_url,
+                cookie_same_site,
             },
             database: DatabaseConfig {
                 url: env_required("DATABASE_URL")?,
@@ -171,8 +218,42 @@ impl Config {
             ));
         }
 
+        if self.server.cookie_same_site == CookieSameSite::None
+            && !self.server.server_public_url.starts_with("https://")
+        {
+            return Err(AppError::InvalidParams(
+                "COOKIE_SAME_SITE=None requires an https:// SERVER_PUBLIC_URL".into(),
+            ));
+        }
+
         Ok(())
     }
+}
+
+fn resolve_cookie_same_site(
+    raw_override: Option<&str>,
+    server_public_url: &str,
+) -> Result<CookieSameSite> {
+    if let Some(configured_value) = raw_override
+        && !configured_value.trim().is_empty()
+    {
+        return configured_value.parse();
+    }
+
+    if server_public_url.starts_with("https://") {
+        Ok(CookieSameSite::None)
+    } else {
+        Ok(CookieSameSite::Lax)
+    }
+}
+
+fn parse_origin_list(raw_origins: Option<&str>) -> Vec<String> {
+    raw_origins
+        .unwrap_or_default()
+        .split(',')
+        .map(|origin| origin.trim().trim_end_matches('/').to_string())
+        .filter(|origin| !origin.is_empty())
+        .collect()
 }
 
 fn env_or_default(key: &str, default: &str) -> String {
@@ -192,16 +273,39 @@ fn env_required(key: &str) -> Result<String> {
     env::var(key).map_err(|_| AppError::InvalidParams(format!("{key} is required")))
 }
 
-fn env_list(key: &str, default: Vec<String>) -> Vec<String> {
-    env::var(key)
-        .map(|val| {
-            val.split(',')
-                .map(|str_val| str_val.trim().to_string())
-                .collect()
-        })
-        .unwrap_or(default)
-}
-
 fn env_or(key: &str, default: &str) -> String {
     env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CookieSameSite, parse_origin_list, resolve_cookie_same_site};
+
+    #[test]
+    fn should_default_same_site_none_when_public_url_is_https() {
+        let same_site = resolve_cookie_same_site(None, "https://api.example.run.app")
+            .expect("https url should resolve cookie policy");
+        assert_eq!(same_site, CookieSameSite::None);
+    }
+
+    #[test]
+    fn should_default_same_site_lax_when_public_url_is_http() {
+        let same_site = resolve_cookie_same_site(None, "http://localhost:8080")
+            .expect("http url should resolve cookie policy");
+        assert_eq!(same_site, CookieSameSite::Lax);
+    }
+
+    #[test]
+    fn should_trim_trailing_slashes_and_blanks_when_parsing_cors_origins() {
+        let origins = parse_origin_list(Some(
+            " https://app.vercel.app/ , , https://pixel-archives.art/// ",
+        ));
+        assert_eq!(
+            origins,
+            vec![
+                "https://app.vercel.app".to_string(),
+                "https://pixel-archives.art".to_string()
+            ]
+        );
+    }
 }

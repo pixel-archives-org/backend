@@ -41,4 +41,14 @@ impl Database {
     pub async fn run_migrations(&self) -> Result<()> {
         Ok(Migrator::up(&self.connection, None).await?)
     }
+
+    /// Probes the active PostgreSQL connection pool for readiness checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::AppError::DatabaseError`] if the database cannot be reached.
+    pub async fn ping(&self) -> Result<()> {
+        self.connection.ping().await?;
+        Ok(())
+    }
 }
