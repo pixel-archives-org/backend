@@ -11,18 +11,26 @@ WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
 
-# Pre-compile dependencies using dummy targets for layer caching
+# Pre-compile third-party dependencies, then remove dummy crate artifacts so the
+# real source build cannot reuse the stub binary.
 RUN mkdir src && \
     echo "fn main() {}" > src/main.rs && \
     echo "pub fn dummy() {}" > src/lib.rs && \
-    cargo build --release --locked || true && \
-    rm -rf src target/release/.fingerprint/pixel-* \
-    target/release/deps/pixel* \
-    target/release/deps/libpixel*
+    cargo build --release --locked && \
+    rm -rf src \
+      target/release/pixel_archives \
+      target/release/pixel_archives.d \
+      target/release/libpixel_archives* \
+      target/release/.fingerprint/pixel* \
+      target/release/deps/pixel* \
+      target/release/deps/libpixel*
 
 COPY src ./src
 
-RUN cargo build --release --locked
+# Update source mtimes so Cargo always recompiles the real crate targets.
+RUN touch src/main.rs src/lib.rs && \
+    cargo build --release --locked && \
+    test -x target/release/pixel_archives
 
 FROM debian:bookworm-slim
 
