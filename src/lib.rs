@@ -59,6 +59,7 @@ pub fn build_router(state: AppState) -> Router {
         .allow_credentials(true);
 
     Router::new()
+        .nest("/health", api::health::router())
         .nest("/api", api::router())
         .nest("/nft", nft_metadata::router())
         .nest("/ws", ws::router())
